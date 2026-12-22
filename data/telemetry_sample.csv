@@ -1,0 +1,7 @@
+sat_id,name,timestamp,battery_pct,temperature_c,storage_pct,radiation_alarm,link_status,payload_status,current_task
+S1,遥感一号,2026-12-21 08:00:00,76,48,42,0,online,normal,待机
+S2,遥感二号,2026-12-21 08:00:00,26,61,55,0,online,normal,遥感拍摄
+S3,遥感三号,2026-12-21 08:00:00,42,82,60,0,online,normal,遥感拍摄
+S4,通信四号,2026-12-21 08:00:00,68,52,71,1,online,normal,数据下传
+S5,遥感五号,2026-12-21 08:00:00,73,45,33,0,offline,normal,遥感拍摄
+S6,遥感六号,2026-12-21 08:00:00,58,66,93,0,online,normal,数据下传

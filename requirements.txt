@@ -1,0 +1,2 @@
+# StarCheck 只使用 Python 标准库，无需安装第三方包。
+# 要求：Python 3.10 及以上；Windows 桌面版使用自带的 tkinter。
