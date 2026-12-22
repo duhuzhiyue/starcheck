@@ -53,6 +53,10 @@ run_gui.bat
 python -m starcheck.gui
 ```
 
+### 不想安装 Python？
+
+到 [Releases](https://github.com/duhuzhiyue/starcheck/releases/latest) 下载 `StarCheck-Windows.zip`，解压后双击 `Start-StarCheck.bat` 即可使用。
+
 桌面版包含：
 
 - 左侧：选择 CSV、重新巡检、生成日报、使用大模型开关、快捷提问

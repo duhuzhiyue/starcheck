@@ -346,5 +346,18 @@ def main():
     root.mainloop()
 
 
+def smoke_test():
+    """打包后自检用：不进入主循环，检查界面和一次问答。"""
+    root = tk.Tk()
+    root.withdraw()
+    app = StarCheckApp(root)
+    app.ask("3号星还能继续拍照吗？")
+    root.update_idletasks()
+    print("rows:", len(app.tree.get_children()))
+    print("summary:", {k: v.get() for k, v in app.summary_vars.items()})
+    print("chat_tail:", app.chat.get("1.0", "end").strip().splitlines()[-1])
+    root.destroy()
+
+
 if __name__ == "__main__":
     main()
