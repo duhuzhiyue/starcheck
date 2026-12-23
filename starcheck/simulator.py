@@ -22,35 +22,35 @@ class SimConfig:
     update_ms: int = 800          # 界面刷新间隔
 
     # 初始状态范围
-    initial_battery_min: float = 20.0
+    initial_battery_min: float = 35.0
     initial_battery_max: float = 95.0
-    initial_temperature_min: float = 45.0
-    initial_temperature_max: float = 80.0
+    initial_temperature_min: float = 40.0
+    initial_temperature_max: float = 75.0
     initial_storage_min: float = 20.0
-    initial_storage_max: float = 95.0
+    initial_storage_max: float = 85.0
 
     # 光照与能源
     sunlight_fraction: float = 0.6
     solar_charge_rate: float = 2.0
-    base_drain_rate: float = 0.5
-    task_drain_rate: float = 1.2
+    base_drain_rate: float = 0.45
+    task_drain_rate: float = 1.1
 
     # 温度
     ambient_temperature: float = 15.0
-    task_heat_rate: float = 4.0
+    task_heat_rate: float = 3.0
     cooling_rate: float = 0.04
     temperature_noise: float = 0.5
 
     # 存储、链路、随机事件
-    storage_growth_rate: float = 1.5
+    storage_growth_rate: float = 1.2
     downlink_rate: float = 2.5
-    link_offline_prob: float = 0.08
-    link_recover_prob: float = 0.2
-    radiation_prob: float = 0.008
+    link_offline_prob: float = 0.05
+    link_recover_prob: float = 0.25
+    radiation_prob: float = 0.004
     radiation_recover_prob: float = 0.2
-    payload_fault_prob: float = 0.002
+    payload_fault_prob: float = 0.001
     payload_repair_prob: float = 0.1
-    task_start_prob: float = 0.45
+    task_start_prob: float = 0.4
 
     def validate(self) -> List[str]:
         issues = []

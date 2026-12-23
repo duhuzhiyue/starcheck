@@ -324,7 +324,7 @@ class StarCheckApp:
             self.sim_toggle_btn.configure(text="开始模拟")
         self._update_sim_labels()
 
-    def _create_simulator(self, config):
+    def _create_simulator(self, config, hint=True):
         self._pause_sim()
         self.sim_config = config
         self.simulator = ConstellationSimulator(config)
@@ -342,17 +342,20 @@ class StarCheckApp:
             f"模拟器已创建：{config.satellite_count} 颗卫星，种子 {self.simulator.actual_seed}。",
             "system",
         )
-        self.append_chat("系统", "点击“开始模拟”让电量、温度、存储、链路等随时间随机变化。", "system")
+        if hint:
+            self.append_chat("系统", "点击“开始模拟”让电量、温度、存储、链路等随时间随机变化。", "system")
 
     def apply_sim_config(self, config):
         try:
-            self._create_simulator(config)
+            self._create_simulator(config, hint=False)
+            self.append_chat("系统", "新参数已生效，模拟器开始按新配置运行。", "system")
+            self._start_sim()
         except Exception as exc:
             messagebox.showerror("模拟器参数错误", str(exc))
 
     def toggle_sim(self):
         if self.mode != "sim" or self.simulator is None:
-            self._create_simulator(self.sim_config)
+            self._create_simulator(self.sim_config, hint=False)
         if self.sim_running:
             self._pause_sim()
         else:
@@ -360,7 +363,7 @@ class StarCheckApp:
 
     def _start_sim(self):
         if self.simulator is None:
-            self._create_simulator(self.sim_config)
+            self._create_simulator(self.sim_config, hint=False)
         self.sim_running = True
         self.sim_toggle_btn.configure(text="暂停模拟")
         self._update_sim_labels()
@@ -561,7 +564,7 @@ class SimSettingsDialog:
         tk.Label(frame, text="模拟器参数", bg=BG, fg=NAVY, font=(FONT, 16, "bold")).pack(anchor="w")
         tk.Label(
             frame,
-            text="卫星数量、电量/温度/存储、链路与随机事件概率都可以调；概率用 0–1 的小数。种子填 0 表示每次随机。",
+            text="卫星数量、电量/温度/存储、链路与随机事件概率都可以调；概率用 0–1 的小数。种子填 0 表示每次随机。点“应用并开始”会按新参数重新生成卫星并立即开始模拟。",
             bg=BG, fg=GRAY, font=(FONT, 9), wraplength=820, justify="left",
         ).pack(anchor="w", pady=(2, 10))
 
@@ -593,7 +596,7 @@ class SimSettingsDialog:
         buttons.pack(fill="x", pady=(12, 0))
         self._dialog_button(buttons, "恢复默认", self.restore_defaults, side="left")
         self._dialog_button(buttons, "取消", self.cancel, side="right")
-        self._dialog_button(buttons, "应用", self.apply, side="right", primary=True)
+        self._dialog_button(buttons, "应用并开始", self.apply, side="right", primary=True)
 
     def _dialog_button(self, parent, text, command, side="left", primary=False):
         btn = tk.Button(
