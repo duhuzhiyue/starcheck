@@ -11,6 +11,7 @@ from .loader import load_satellites
 from .models import SEVERITY_LABEL, SEVERITY_ORDER
 from .paths import DEFAULT_DATA as DEFAULT_DATA_PATH, DEFAULT_REPORT as DEFAULT_REPORT_PATH
 from .report import save_markdown
+from .simulator import ConstellationSimulator, SimConfig
 
 DEFAULT_DATA = str(DEFAULT_DATA_PATH)
 DEFAULT_REPORT = str(DEFAULT_REPORT_PATH)
@@ -130,6 +131,35 @@ def cmd_demo(args):
     print(f"\n日报已生成：{out}")
 
 
+def cmd_sim(args):
+    config = SimConfig()
+    if args.config:
+        raw = json.loads(Path(args.config).read_text(encoding="utf-8-sig"))
+        merged = config.to_dict()
+        merged.update(raw)
+        config = SimConfig(**merged)
+    if args.satellites is not None:
+        config.satellite_count = args.satellites
+    if args.seed is not None:
+        config.seed = args.seed
+    if args.step_seconds is not None:
+        config.step_seconds = args.step_seconds
+    try:
+        sim = ConstellationSimulator(config)
+    except ValueError as exc:
+        print(f"参数错误：{exc}", file=sys.stderr)
+        return
+    for _ in range(args.steps):
+        sim.step()
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sim.export_csv(str(out))
+    agent = StarCheckAgent(sim.satellites)
+    print(f"已模拟 {config.satellite_count} 颗卫星 × {args.steps} 步（种子 {sim.actual_seed}，步长 {config.step_seconds}s）")
+    print(f"遥测已导出：{out}")
+    print(agent.answer("今天哪颗星有问题？"))
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="starcheck",
@@ -164,6 +194,16 @@ def build_parser():
     p.add_argument("--out", default=DEFAULT_REPORT, help="日报输出文件")
     p.add_argument("--llm", action="store_true", help="启用大模型解释（需要 API Key）")
     p.set_defaults(func=cmd_demo)
+
+    p = sub.add_parser("sim", help="运行动态模拟器，生成随机演化的遥测 CSV")
+    p.add_argument("--satellites", type=int, default=None, help="卫星数量（默认 6）")
+    p.add_argument("--steps", type=int, default=20, help="模拟步数")
+    p.add_argument("--seed", type=int, default=None, help="随机种子；0 表示随机")
+    p.add_argument("--step-seconds", type=int, default=None, help="每个仿真步的虚拟秒数")
+    p.add_argument("--config", default=None, help="JSON 模拟参数文件（可选）")
+    p.add_argument("--out", default=str(Path(DEFAULT_REPORT).parent / "sim_telemetry.csv"),
+                   help="导出的遥测 CSV")
+    p.set_defaults(func=cmd_sim)
 
     return parser
 

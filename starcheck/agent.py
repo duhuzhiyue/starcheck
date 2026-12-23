@@ -15,6 +15,11 @@ class StarCheckAgent:
     def __init__(self, satellites: List[Satellite], use_llm: bool = False):
         self.satellites = satellites
         self.use_llm = use_llm
+        self.set_satellites(satellites)
+
+    def set_satellites(self, satellites: List[Satellite]):
+        """替换当前卫星快照并重新巡检（供动态模拟器调用）。"""
+        self.satellites = satellites
         self.reports: List[SatelliteReport] = [inspect_satellite(s) for s in satellites]
         self._by_id = {s.sat_id.lower(): s for s in satellites}
         self._by_name = {s.name: s for s in satellites}

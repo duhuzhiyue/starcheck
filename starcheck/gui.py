@@ -2,15 +2,17 @@
 """星况巡检 Windows 桌面版（Tkinter，无第三方依赖）。"""
 import sys
 import tkinter as tk
+from dataclasses import fields
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from . import llm
 from .agent import StarCheckAgent
-from .loader import load_satellites
+from .loader import load_satellites, save_satellites_csv
 from .models import SEVERITY_LABEL
 from .paths import DEFAULT_DATA, DEFAULT_REPORT
 from .report import save_markdown
+from .simulator import ConstellationSimulator, SimConfig
 
 FONT = "Microsoft YaHei UI" if sys.platform == "win32" else "Noto Sans CJK SC"
 NAVY = "#0B2545"
@@ -31,6 +33,11 @@ class StarCheckApp:
         self.data_path = data_path or DEFAULT_DATA
         self.report_path = DEFAULT_REPORT
         self.agent = None
+        self.sim_config = SimConfig()
+        self.simulator = None
+        self.sim_running = False
+        self.sim_after_id = None
+        self.mode = "file"
         self.llm_var = tk.BooleanVar(value=use_llm)
         self.summary_vars = {
             "normal": tk.StringVar(value="0"),
@@ -83,7 +90,7 @@ class StarCheckApp:
 
         tk.Label(inner, text="控制台", bg=WHITE, fg=NAVY, font=(FONT, 15, "bold")).pack(anchor="w")
         tk.Label(inner, text="遥测文件", bg=WHITE, fg=GRAY, font=(FONT, 10)).pack(anchor="w", pady=(10, 2))
-        self.path_label = tk.Label(inner, text=str(self.data_path), bg=WHITE, fg=DARK,
+        self.path_label = tk.Label(inner, text=Path(self.data_path).name, bg=WHITE, fg=DARK,
                                    font=(FONT, 9), wraplength=285, justify="left")
         self.path_label.pack(anchor="w")
         self._button(inner, "选择 CSV 文件", self.choose_file).pack(fill="x", pady=(6, 3))
@@ -115,13 +122,37 @@ class StarCheckApp:
         right = tk.Frame(main, bg=BG)
         right.pack(side="left", fill="both", expand=True, padx=14, pady=14)
         right.rowconfigure(0, weight=0)
-        right.rowconfigure(1, weight=3)
-        right.rowconfigure(2, weight=2)
+        right.rowconfigure(1, weight=0)
+        right.rowconfigure(2, weight=3)
+        right.rowconfigure(3, weight=2)
         right.columnconfigure(0, weight=1)
+
+        # 模拟器工具栏
+        toolbar = tk.Frame(right, bg=BG)
+        toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+
+        def tb(text, command):
+            btn = tk.Button(
+                toolbar, text=text, command=command, bg="#E6F4F4", fg=NAVY,
+                activebackground="#CFE9E9", activeforeground=NAVY, relief="flat",
+                bd=0, font=(FONT, 9), padx=8, pady=4, cursor="hand2",
+            )
+            btn.pack(side="left", padx=(0, 5))
+            return btn
+
+        tb("模拟器设置", self.open_sim_settings)
+        self.sim_toggle_btn = tb("开始模拟", self.toggle_sim)
+        tb("单步", self.step_sim)
+        tb("重置", self.reset_sim)
+        tb("导出 CSV", self.export_csv)
+        self.sim_state_label = tk.Label(toolbar, text="状态：未启动", bg=BG, fg=GRAY, font=(FONT, 9))
+        self.sim_state_label.pack(side="right", padx=(8, 0))
+        self.sim_time_label = tk.Label(toolbar, text="数据源：CSV", bg=BG, fg=NAVY, font=(FONT, 9, "bold"))
+        self.sim_time_label.pack(side="right", padx=(8, 0))
 
         # 状态汇总卡片
         summary = tk.Frame(right, bg=BG)
-        summary.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        summary.grid(row=1, column=0, sticky="ew", pady=(0, 10))
         for i, (key, label, color, bgcolor) in enumerate([
             ("normal", "正常", GREEN, "#EAF7EA"),
             ("warning", "警告", ORANGE, "#FFF6DD"),
@@ -136,7 +167,7 @@ class StarCheckApp:
 
         # 卫星表格
         table_frame = tk.Frame(right, bg=WHITE, highlightbackground=BORDER, highlightthickness=1)
-        table_frame.grid(row=1, column=0, sticky="nsew")
+        table_frame.grid(row=2, column=0, sticky="nsew")
         table_frame.rowconfigure(1, weight=1)
         table_frame.columnconfigure(0, weight=1)
         table_frame.columnconfigure(1, weight=0)
@@ -162,7 +193,7 @@ class StarCheckApp:
 
         # 对话区
         chat_frame = tk.Frame(right, bg=WHITE, highlightbackground=BORDER, highlightthickness=1)
-        chat_frame.grid(row=2, column=0, sticky="nsew", pady=(10, 0))
+        chat_frame.grid(row=3, column=0, sticky="nsew", pady=(10, 0))
         chat_frame.rowconfigure(1, weight=1)
         chat_frame.columnconfigure(0, weight=1)
         tk.Label(chat_frame, text="对话", bg=WHITE, fg=NAVY, font=(FONT, 12, "bold")).grid(
@@ -191,6 +222,7 @@ class StarCheckApp:
                          padx=16, pady=6, font=(FONT, 10, "bold"), cursor="hand2", bd=0)
         send.grid(row=0, column=1, padx=(8, 0))
 
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.entry.focus_set()
 
     def _button(self, parent, text, command, small=False, wrap=False):
@@ -223,23 +255,33 @@ class StarCheckApp:
             self.agent.use_llm = self.llm_var.get()
 
     def load_data(self, path):
+        self._pause_sim()
+        self.mode = "file"
+        self.simulator = None
         try:
             satellites = load_satellites(str(path))
         except Exception as exc:
             messagebox.showerror("读取遥测失败", str(exc))
             return False
         self.data_path = path
-        self.path_label.configure(text=str(path))
+        self.path_label.configure(text=Path(path).name)
         self.agent = StarCheckAgent(satellites, use_llm=self.llm_var.get())
         self.refresh_table()
         self.update_summary()
         self.chat_clear()
+        self._update_sim_labels()
         self.append_chat("系统", f"已加载 {len(satellites)} 颗卫星（{Path(path).name}）", "system")
         self.append_chat("系统", "可以直接提问，也可以点击左侧的快捷问题。", "system")
         return True
 
     def reload(self):
-        if self.data_path:
+        if self.mode == "sim" and self.simulator is not None:
+            self.agent.set_satellites(self.simulator.satellites)
+            self.refresh_table()
+            self.update_summary()
+            self._update_sim_labels()
+            self.append_chat("系统", "已按当前模拟状态重新巡检。", "system")
+        elif self.data_path:
             self.load_data(self.data_path)
 
     def choose_file(self):
@@ -250,6 +292,130 @@ class StarCheckApp:
         )
         if path:
             self.load_data(path)
+
+    # ---------- 模拟器 ----------
+    def open_sim_settings(self):
+        SimSettingsDialog(self.root, self.sim_config, self.apply_sim_config)
+
+    def _update_sim_labels(self):
+        if not hasattr(self, "sim_time_label"):
+            return
+        if self.mode == "sim" and self.simulator is not None:
+            sec = int(self.simulator.elapsed_seconds)
+            h, rem = divmod(sec, 3600)
+            m, s = divmod(rem, 60)
+            self.sim_time_label.configure(
+                text=f"模拟时间 T+{h:02d}:{m:02d}:{s:02d} · 第 {self.simulator.step_count} 步"
+            )
+            self.sim_state_label.configure(text="状态：运行中" if self.sim_running else "状态：已暂停")
+        else:
+            self.sim_time_label.configure(text="数据源：CSV 静态快照")
+            self.sim_state_label.configure(text="状态：未启动")
+
+    def _pause_sim(self):
+        self.sim_running = False
+        if self.sim_after_id is not None:
+            try:
+                self.root.after_cancel(self.sim_after_id)
+            except Exception:
+                pass
+            self.sim_after_id = None
+        if hasattr(self, "sim_toggle_btn"):
+            self.sim_toggle_btn.configure(text="开始模拟")
+        self._update_sim_labels()
+
+    def _create_simulator(self, config):
+        self._pause_sim()
+        self.sim_config = config
+        self.simulator = ConstellationSimulator(config)
+        self.mode = "sim"
+        self.agent = StarCheckAgent(self.simulator.satellites, use_llm=self.llm_var.get())
+        self.path_label.configure(
+            text=f"模拟器：{config.satellite_count} 颗星 · 种子 {self.simulator.actual_seed}"
+        )
+        self.refresh_table()
+        self.update_summary()
+        self._update_sim_labels()
+        self.chat_clear()
+        self.append_chat(
+            "系统",
+            f"模拟器已创建：{config.satellite_count} 颗卫星，种子 {self.simulator.actual_seed}。",
+            "system",
+        )
+        self.append_chat("系统", "点击“开始模拟”让电量、温度、存储、链路等随时间随机变化。", "system")
+
+    def apply_sim_config(self, config):
+        try:
+            self._create_simulator(config)
+        except Exception as exc:
+            messagebox.showerror("模拟器参数错误", str(exc))
+
+    def toggle_sim(self):
+        if self.mode != "sim" or self.simulator is None:
+            self._create_simulator(self.sim_config)
+        if self.sim_running:
+            self._pause_sim()
+        else:
+            self._start_sim()
+
+    def _start_sim(self):
+        if self.simulator is None:
+            self._create_simulator(self.sim_config)
+        self.sim_running = True
+        self.sim_toggle_btn.configure(text="暂停模拟")
+        self._update_sim_labels()
+        self._sim_tick()
+
+    def _sim_tick(self):
+        if not self.sim_running or self.simulator is None:
+            return
+        self.simulator.step()
+        self.agent.set_satellites(self.simulator.satellites)
+        self.agent.use_llm = self.llm_var.get()
+        self.refresh_table()
+        self.update_summary()
+        self._update_sim_labels()
+        delay = max(100, int(self.sim_config.update_ms))
+        self.sim_after_id = self.root.after(delay, self._sim_tick)
+
+    def step_sim(self):
+        if self.mode != "sim" or self.simulator is None:
+            self._create_simulator(self.sim_config)
+        self._pause_sim()
+        self.simulator.step()
+        self.agent.set_satellites(self.simulator.satellites)
+        self.refresh_table()
+        self.update_summary()
+        self._update_sim_labels()
+
+    def reset_sim(self):
+        if self.mode != "sim" or self.simulator is None:
+            self._create_simulator(self.sim_config)
+            return
+        self._pause_sim()
+        self.simulator.reset()
+        self.agent.set_satellites(self.simulator.satellites)
+        self.refresh_table()
+        self.update_summary()
+        self._update_sim_labels()
+        self.append_chat("系统", f"模拟器已重置（种子 {self.simulator.actual_seed}）。", "system")
+
+    def export_csv(self):
+        if not self.agent:
+            return
+        path = self.report_path.parent / "telemetry_export.csv"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            save_satellites_csv(self.agent.satellites, str(path))
+        except Exception as exc:
+            messagebox.showerror("导出失败", str(exc))
+            return
+        self.append_chat("系统", f"当前遥测已导出：{path}", "system")
+        messagebox.showinfo("已导出", f"当前遥测 CSV 已保存到：\n{path}")
+
+    def on_close(self):
+        self._pause_sim()
+        self.root.destroy()
 
     def refresh_table(self):
         for item in self.tree.get_children():
@@ -332,6 +498,142 @@ class StarCheckApp:
         messagebox.showinfo("已生成", f"巡检日报已保存到：\n{self.report_path}")
 
 
+class SimSettingsDialog:
+    """模拟器参数对话框。"""
+
+    SECTIONS = [
+        ("基本参数", [
+            ("卫星数量", "satellite_count", int),
+            ("随机种子（0=随机）", "seed", int),
+            ("仿真步长（虚拟秒）", "step_seconds", int),
+            ("刷新间隔（毫秒）", "update_ms", int),
+            ("初始电量下限（%）", "initial_battery_min", float),
+            ("初始电量上限（%）", "initial_battery_max", float),
+        ]),
+        ("能源与热", [
+            ("光照占比（0–1）", "sunlight_fraction", float),
+            ("光照充电（%/步）", "solar_charge_rate", float),
+            ("基础耗电（%/步）", "base_drain_rate", float),
+            ("任务耗电（%/步）", "task_drain_rate", float),
+            ("环境温度（℃）", "ambient_temperature", float),
+            ("任务升温（℃/步）", "task_heat_rate", float),
+            ("散热系数（0–1）", "cooling_rate", float),
+            ("温度噪声（℃）", "temperature_noise", float),
+        ]),
+        ("存储、链路与随机事件", [
+            ("拍摄存储增长（%/步）", "storage_growth_rate", float),
+            ("下传速率（%/步）", "downlink_rate", float),
+            ("链路离线概率（0–1）", "link_offline_prob", float),
+            ("链路恢复概率（0–1）", "link_recover_prob", float),
+            ("辐射概率（0–1）", "radiation_prob", float),
+            ("辐射恢复概率（0–1）", "radiation_recover_prob", float),
+            ("载荷故障概率（0–1）", "payload_fault_prob", float),
+            ("载荷修复概率（0–1）", "payload_repair_prob", float),
+            ("任务开始概率（0–1）", "task_start_prob", float),
+        ]),
+    ]
+
+    def __init__(self, parent, config, on_apply):
+        self.parent = parent
+        self.config = config
+        self.on_apply = on_apply
+        self.vars = {}
+        self.win = tk.Toplevel(parent)
+        self.win.title("模拟器参数")
+        self.win.geometry("900x660")
+        self.win.minsize(820, 600)
+        self.win.configure(bg=BG)
+        self.win.transient(parent)
+        self.win.protocol("WM_DELETE_WINDOW", self.cancel)
+        try:
+            self.win.grab_set()
+        except tk.TclError:
+            pass
+        self._build()
+
+    @staticmethod
+    def _fmt(value, typ):
+        return str(value) if typ is int else f"{value:g}"
+
+    def _build(self):
+        frame = tk.Frame(self.win, bg=BG)
+        frame.pack(fill="both", expand=True, padx=18, pady=14)
+        tk.Label(frame, text="模拟器参数", bg=BG, fg=NAVY, font=(FONT, 16, "bold")).pack(anchor="w")
+        tk.Label(
+            frame,
+            text="卫星数量、电量/温度/存储、链路与随机事件概率都可以调；概率用 0–1 的小数。种子填 0 表示每次随机。",
+            bg=BG, fg=GRAY, font=(FONT, 9), wraplength=820, justify="left",
+        ).pack(anchor="w", pady=(2, 10))
+
+        body = tk.Frame(frame, bg=BG)
+        body.pack(fill="both", expand=True)
+        row = 0
+        for section, items in self.SECTIONS:
+            tk.Label(body, text=section, bg=BG, fg=TEAL, font=(FONT, 11, "bold")).grid(
+                row=row, column=0, columnspan=4, sticky="w", pady=(8, 3)
+            )
+            row += 1
+            for i, (label, attr, typ) in enumerate(items):
+                r = row + i // 2
+                c = (i % 2) * 2
+                tk.Label(body, text=label, bg=BG, fg=DARK, font=(FONT, 9),
+                         anchor="e", width=22).grid(row=r, column=c, sticky="e", padx=(0, 4), pady=2)
+                var = tk.StringVar(master=self.win, value=self._fmt(getattr(self.config, attr), typ))
+                self.vars[attr] = (var, typ)
+                tk.Entry(
+                    body, textvariable=var, width=12, font=(FONT, 9), relief="flat",
+                    bg="#F4F7FA", fg=DARK, highlightbackground=BORDER, highlightthickness=1,
+                ).grid(row=r, column=c + 1, sticky="ew", padx=(0, 18), pady=2)
+            row += (len(items) + 1) // 2
+
+        body.columnconfigure(1, weight=1)
+        body.columnconfigure(3, weight=1)
+
+        buttons = tk.Frame(frame, bg=BG)
+        buttons.pack(fill="x", pady=(12, 0))
+        self._dialog_button(buttons, "恢复默认", self.restore_defaults, side="left")
+        self._dialog_button(buttons, "取消", self.cancel, side="right")
+        self._dialog_button(buttons, "应用", self.apply, side="right", primary=True)
+
+    def _dialog_button(self, parent, text, command, side="left", primary=False):
+        btn = tk.Button(
+            parent, text=text, command=command,
+            bg=TEAL if primary else "#E6F4F4", fg=WHITE if primary else NAVY,
+            activebackground="#095C68" if primary else "#CFE9E9",
+            activeforeground=WHITE if primary else NAVY,
+            relief="flat", bd=0, padx=16, pady=6, font=(FONT, 10, "bold"), cursor="hand2",
+        )
+        btn.pack(side=side, padx=(6, 0) if side == "right" else (0, 6))
+        return btn
+
+    def restore_defaults(self):
+        defaults = SimConfig()
+        for attr, (var, typ) in self.vars.items():
+            var.set(self._fmt(getattr(defaults, attr), typ))
+
+    def apply(self):
+        values = {}
+        for attr, (var, typ) in self.vars.items():
+            raw = var.get().strip()
+            try:
+                values[attr] = typ(raw)
+            except ValueError:
+                messagebox.showerror("参数错误", f"{attr} 不是有效数字。", parent=self.win)
+                return
+        base = {f.name: getattr(self.config, f.name) for f in fields(SimConfig)}
+        base.update(values)
+        new_config = SimConfig(**base)
+        issues = new_config.validate()
+        if issues:
+            messagebox.showerror("参数错误", "\n".join(issues), parent=self.win)
+            return
+        self.on_apply(new_config)
+        self.win.destroy()
+
+    def cancel(self):
+        self.win.destroy()
+
+
 def main():
     try:
         from ctypes import windll
@@ -340,14 +642,14 @@ def main():
         pass
     root = tk.Tk()
     root.title("星况巡检 · 卫星状态巡检智能体")
-    root.geometry("1180x760")
-    root.minsize(980, 660)
+    root.geometry("1200x860")
+    root.minsize(1040, 720)
     StarCheckApp(root)
     root.mainloop()
 
 
 def smoke_test():
-    """打包后自检用：不进入主循环，检查界面和一次问答。"""
+    """打包后自检用：不进入主循环，检查界面、一次问答和模拟器推进一步。"""
     root = tk.Tk()
     root.withdraw()
     app = StarCheckApp(root)
@@ -356,6 +658,9 @@ def smoke_test():
     print("rows:", len(app.tree.get_children()))
     print("summary:", {k: v.get() for k, v in app.summary_vars.items()})
     print("chat_tail:", app.chat.get("1.0", "end").strip().splitlines()[-1])
+    app.apply_sim_config(SimConfig(satellite_count=8, seed=42, update_ms=100))
+    app.step_sim()
+    print("sim_rows:", len(app.tree.get_children()), "sim_step:", app.simulator.step_count)
     root.destroy()
 
 

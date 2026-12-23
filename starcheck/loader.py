@@ -48,3 +48,23 @@ def load_satellites(path: str) -> List[Satellite]:
     if not satellites:
         raise ValueError("遥测文件里没有卫星数据")
     return satellites
+
+
+def save_satellites_csv(satellites, path: str):
+    """把当前卫星快照写成与 load_satellites 兼容的 CSV。"""
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=REQUIRED_COLUMNS)
+        writer.writeheader()
+        for s in satellites:
+            writer.writerow({
+                "sat_id": s.sat_id,
+                "name": s.name,
+                "timestamp": s.timestamp,
+                "battery_pct": f"{s.battery_pct:g}",
+                "temperature_c": f"{s.temperature_c:g}",
+                "storage_pct": f"{s.storage_pct:g}",
+                "radiation_alarm": 1 if s.radiation_alarm else 0,
+                "link_status": s.link_status,
+                "payload_status": s.payload_status,
+                "current_task": s.current_task,
+            })

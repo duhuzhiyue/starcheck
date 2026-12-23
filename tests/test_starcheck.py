@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """功能测试：规则判断、拍摄判断、智能体回答、日报生成。"""
+import os
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -8,6 +10,7 @@ from starcheck.loader import load_satellites
 from starcheck.models import Satellite
 from starcheck.report import build_markdown
 from starcheck.rules import inspect_satellite, can_take_photo
+from starcheck.simulator import ConstellationSimulator, SimConfig
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "telemetry_sample.csv"
 
@@ -56,6 +59,42 @@ class TestRules(unittest.TestCase):
         r = inspect_satellite(make_sat(storage_pct=93))
         self.assertEqual(r.status, "warning")
         self.assertFalse(r.can_photo)
+
+
+class TestSimulator(unittest.TestCase):
+    def test_satellite_count_and_determinism(self):
+        cfg = SimConfig(satellite_count=5, seed=42)
+        a = ConstellationSimulator(cfg)
+        b = ConstellationSimulator(cfg)
+        self.assertEqual(len(a.satellites), 5)
+        self.assertEqual([s.sat_id for s in a.satellites], ["S1", "S2", "S3", "S4", "S5"])
+        a.step()
+        b.step()
+        self.assertEqual(a.satellites[0].battery_pct, b.satellites[0].battery_pct)
+        self.assertEqual(a.satellites[0].temperature_c, b.satellites[0].temperature_c)
+        self.assertEqual(a.step_count, 1)
+
+    def test_state_changes_over_steps(self):
+        sim = ConstellationSimulator(SimConfig(satellite_count=3, seed=7))
+        before = [(s.battery_pct, s.temperature_c, s.storage_pct, s.link_status) for s in sim.satellites]
+        for _ in range(10):
+            sim.step()
+        after = [(s.battery_pct, s.temperature_c, s.storage_pct, s.link_status) for s in sim.satellites]
+        self.assertNotEqual(before, after)
+
+    def test_invalid_config_rejected(self):
+        with self.assertRaises(ValueError):
+            ConstellationSimulator(SimConfig(satellite_count=0))
+
+    def test_export_csv_roundtrip(self):
+        sim = ConstellationSimulator(SimConfig(satellite_count=4, seed=1))
+        sim.step()
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "sim.csv")
+            sim.export_csv(path)
+            loaded = load_satellites(path)
+        self.assertEqual(len(loaded), 4)
+        self.assertEqual(loaded[0].sat_id, "S1")
 
 
 class TestAgent(unittest.TestCase):

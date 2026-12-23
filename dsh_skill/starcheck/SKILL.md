@@ -24,6 +24,12 @@ python -m starcheck ask "3号星还能继续拍照吗？" --data data\telemetry_
 python -m starcheck report --data data\telemetry_sample.csv --out output\daily_report.md
 ```
 
+如果用户想生成随机演化的模拟遥测：
+
+```powershell
+python -m starcheck sim --satellites 12 --steps 30 --seed 42 --out output\sim_telemetry.csv
+```
+
 如果用户已经指定了其他 CSV 文件，把 `--data` 换成那个路径。不要自己编造卫星数据。
 
 ## 回答规则

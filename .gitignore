@@ -7,7 +7,9 @@ venv/
 
 # Build
 build/
+build*/
 dist/
+release/
 *.spec
 
 # Runtime output

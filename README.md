@@ -14,9 +14,10 @@
 - 自然语言问答：哪颗星有问题、3 号星怎么样、5 号星链路怎么样
 - 自动生成 Markdown 巡检日报
 - Windows 桌面版：状态卡片、卫星表格、对话区、一键生成日报
+- 可参数化动态模拟器：卫星数量、电量/温度/存储、链路/辐射/载荷概率都可调，状态随机演化
 - 可选大模型解释：没有 API Key 时自动使用离线规则回答
 - 提供 DSH skill，可作为 DeepSeek Harness 的外层入口
-- 10 项 unittest 功能测试
+- 14 项 unittest 功能测试
 
 ## 快速开始
 
@@ -60,6 +61,7 @@ python -m starcheck.gui
 桌面版包含：
 
 - 左侧：选择 CSV、重新巡检、生成日报、使用大模型开关、快捷提问
+- 顶部工具栏：模拟器设置、开始/暂停、单步、重置、导出 CSV
 - 右侧上方：正常 / 警告 / 严重数量卡片
 - 右侧中间：卫星状态表（双击一行可直接问“这颗星怎么样”）
 - 右侧下方：对话区，可直接输入问题
@@ -81,6 +83,9 @@ python -m starcheck chat
 
 # 生成日报
 python -m starcheck report
+
+# 动态模拟：12 颗卫星，走 30 步，固定种子 42
+python -m starcheck sim --satellites 12 --steps 30 --seed 42 --out output\sim_telemetry.csv
 ```
 
 ## 可以问什么
@@ -91,6 +96,20 @@ python -m starcheck report
 - 哪些星电量低？
 - 6 号星存储怎么样？
 - 生成今天的巡检报告
+
+## 动态模拟器
+
+`starcheck/simulator.py` 是一个离散时间星座模拟器：每个仿真步按光照、任务耗电、散热、存储、链路、辐射、载荷等规则随机更新。
+
+桌面版使用方法：点击顶部“模拟器设置”，设置卫星数量、随机种子、初始电量范围、充电/耗电、环境温度、散热系数、存储/下传、链路/辐射/载荷概率等；再用“开始模拟”/“暂停模拟”/“单步”/“重置”控制仿真；“导出 CSV”会把当前快照写到 `output/telemetry_export.csv`。
+
+命令行：
+
+```powershell
+python -m starcheck sim --satellites 12 --steps 30 --seed 42 --out output\sim_telemetry.csv
+```
+
+`--seed 0` 表示每次随机；`--config sim.json` 可以传入完整的 `SimConfig` JSON 字段。同一个种子、同一组参数会得到相同的演化序列。
 
 ## 遥测数据格式
 
@@ -180,6 +199,7 @@ starcheck/
     agent.py        智能体：意图路由 + 工具 + 回答
     cli.py          命令行入口
     gui.py          桌面版（Tkinter）
+    simulator.py    可参数化星座模拟器
     paths.py        源码/打包 exe 的路径处理
   data/
     telemetry_sample.csv
